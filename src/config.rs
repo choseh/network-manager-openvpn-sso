@@ -189,6 +189,11 @@ impl ConnectionConfig {
             "--management-hold".to_string(),
             "--script-security".to_string(),
             "2".to_string(),
+            // Announce SSO support, otherwise servers using AUTH_PENDING
+            // (WEB_AUTH/OPEN_URL) reject the client with AUTH_FAILED
+            "--setenv".to_string(),
+            "IV_SSO".to_string(),
+            "openurl,webauth,crtext".to_string(),
         ]);
 
         // Common: apply overrides
