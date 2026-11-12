@@ -402,7 +402,7 @@ async fn emit_config(
     // NetworkManager expects this as a u32 in network byte order
     if let Some(ref gateway) = vpn_config.remote_ip {
         if let Ok(addr) = gateway.parse::<std::net::Ipv4Addr>() {
-            let gw_u32: u32 = addr.into();
+            let gw_u32 = nm_ip4(addr);
             config.insert("gateway".to_string(), Value::new(gw_u32));
         }
     }
@@ -423,6 +423,13 @@ async fn emit_config(
         .map_err(|e| anyhow!("Failed to emit Config signal: {}", e))
 }
 
+/// NetworkManager's VPN D-Bus API expects IPv4 addresses as a u32 holding
+/// the address in network byte order (like `in_addr_t`). `u32::from(Ipv4Addr)`
+/// gives host byte order, which NM reads byte-swapped on little-endian hosts.
+fn nm_ip4(addr: std::net::Ipv4Addr) -> u32 {
+    u32::from_ne_bytes(addr.octets())
+}
+
 /// Emit Ip4Config signal
 async fn emit_ip4_config(
     connection: &Connection,
@@ -435,8 +442,7 @@ async fn emit_ip4_config(
     // Add internal IP address (VPN address assigned to us)
     if let Some(ref ip) = vpn_config.local_ip {
         if let Ok(addr) = ip.parse::<std::net::Ipv4Addr>() {
-            // NetworkManager expects IPs as u32 (host byte order, which Ipv4Addr::into provides)
-            let ip_u32: u32 = addr.into();
+            let ip_u32 = nm_ip4(addr);
             config.insert("address".to_string(), Value::new(ip_u32));
 
             // Add prefix length (default /24 for VPN subnet)
@@ -446,7 +452,7 @@ async fn emit_ip4_config(
             // For internal VPN gateway, use .1 of the subnet (typical OpenVPN server address)
             let octets = addr.octets();
             let internal_gw = std::net::Ipv4Addr::new(octets[0], octets[1], octets[2], 1);
-            let internal_gw_u32: u32 = internal_gw.into();
+            let internal_gw_u32 = nm_ip4(internal_gw);
             config.insert("int-gw".to_string(), Value::new(internal_gw_u32));
         }
     }
@@ -455,7 +461,7 @@ async fn emit_ip4_config(
     // This tells NM where VPN traffic should be routed through
     if let Some(ref gateway) = vpn_config.remote_ip {
         if let Ok(gw_addr) = gateway.parse::<std::net::Ipv4Addr>() {
-            let gw_u32: u32 = gw_addr.into();
+            let gw_u32 = nm_ip4(gw_addr);
             config.insert("gateway".to_string(), Value::new(gw_u32));
         }
     }
@@ -466,7 +472,7 @@ async fn emit_ip4_config(
             .dns_servers
             .iter()
             .filter_map(|s| s.parse::<std::net::Ipv4Addr>().ok())
-            .map(|a| a.into())
+            .map(nm_ip4)
             .collect();
         if !dns.is_empty() {
             config.insert("dns".to_string(), Value::new(dns));
@@ -541,5 +547,17 @@ pub async fn run_service() -> Result<()> {
     // Keep the service running
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
+}
+
+#[cfg(test)]
+mod nm_ip4_tests {
+    use super::nm_ip4;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn nm_ip4_is_network_byte_order() {
+        let v = nm_ip4(Ipv4Addr::new(87, 118, 69, 104));
+        assert_eq!(v.to_ne_bytes(), [87, 118, 69, 104]);
     }
 }
