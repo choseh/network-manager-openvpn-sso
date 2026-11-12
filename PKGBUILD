@@ -22,7 +22,7 @@ build() {
     cargo build --release --locked
 
     # Build plasma-nm plugin if plasma-nm and KDE dependencies are available
-    if pkg-config --exists "KF6NetworkManagerQt" && [[ -f /usr/lib/libplasmanm_editor.so ]]; then
+    if [[ -f /usr/lib/cmake/KF6NetworkManagerQt/KF6NetworkManagerQtConfig.cmake ]] && [[ -f /usr/lib/libplasmanm_editor.so ]]; then
         cmake -B plasma-nm-plugin/build -S plasma-nm-plugin
         cmake --build plasma-nm-plugin/build
     fi
