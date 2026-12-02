@@ -118,7 +118,7 @@ impl OpenVpnManager {
         info!("Starting OpenVPN with args: {:?}", args);
 
         // Start OpenVPN process
-        let child = Command::new("openvpn")
+        let mut child = Command::new("openvpn")
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -128,6 +128,17 @@ impl OpenVpnManager {
 
         let pid = child.id();
         info!("OpenVPN started with PID: {:?}", pid);
+
+        // Forward openvpn's log to the journal. Nobody read this pipe before, so
+        // openvpn would block on write once the 64 KiB pipe buffer filled up.
+        if let Some(stdout) = child.stdout.take() {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    info!("openvpn: {}", l);
+                }
+            });
+        }
 
         self.process = Some(child);
 
@@ -234,7 +245,11 @@ impl OpenVpnManager {
             info!("MGMT: {}", line);
 
             // Parse management interface messages
-            if line.starts_with(">PASSWORD:") {
+            if line.starts_with(">HOLD:") {
+                // --management-hold applies again after every soft restart
+                // (e.g. ping-restart); without a release openvpn waits forever.
+                writer.write_all(b"hold release\n").await?;
+            } else if line.starts_with(">PASSWORD:") {
                 // Password/auth required or auth-token received
                 let auth_type = line.strip_prefix(">PASSWORD:").unwrap().trim();
 
@@ -577,7 +592,8 @@ impl OpenVpnManager {
                                 .await
                                 .ok();
                         }
-                        "EXITING" | "RECONNECTING" => {
+                        // RECONNECTING is transient, openvpn comes back on its own
+                        "EXITING" => {
                             self.event_tx
                                 .send(VpnEvent::State(VpnState::Stopping))
                                 .await
