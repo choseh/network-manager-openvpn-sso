@@ -87,9 +87,13 @@ pub struct OpenVpnManager {
     auth_token: Option<String>,
 }
 
+const SOCKET_DIR: &str = "/run/nm-openvpn-sso";
+
 impl OpenVpnManager {
     pub fn new(config: ConnectionConfig, event_tx: mpsc::Sender<VpnEvent>) -> Self {
-        let socket_path = PathBuf::from(format!("/tmp/nm-openvpn-sso-{}.sock", config.uuid));
+        // Not /tmp: NetworkManager runs with PrivateTmp, and a service that
+        // outlives an NM restart is left in a torn-down /tmp namespace.
+        let socket_path = PathBuf::from(format!("{}/{}.sock", SOCKET_DIR, config.uuid));
 
         Self {
             config,
@@ -109,6 +113,14 @@ impl OpenVpnManager {
 
         // Clean up old socket if exists
         let _ = tokio::fs::remove_file(&self.socket_path).await;
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(SOCKET_DIR)
+                .with_context(|| format!("creating {}", SOCKET_DIR))?;
+        }
 
         // Build OpenVPN arguments
         let args = self
