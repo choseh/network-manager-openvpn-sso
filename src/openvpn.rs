@@ -237,7 +237,13 @@ impl OpenVpnManager {
             let n = reader.read_line(&mut line).await?;
 
             if n == 0 {
+                // openvpn exited (e.g. --inactive timeout). Tell NM, otherwise it
+                // keeps showing the VPN as connected.
                 warn!("Management connection closed");
+                self.event_tx
+                    .send(VpnEvent::State(VpnState::Stopped))
+                    .await
+                    .ok();
                 break;
             }
 
